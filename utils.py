@@ -106,8 +106,9 @@ def print_online_summary(runs, method_labels):
         print(f"Map seed: {runs[0]['map_seed']}")
     print(f"Deployment episodes/trial: {episodes}; saved runs: {len(runs)}")
     print(f"True R*: {runs[0]['R_star']:g}")
+    method_width = max(28, max(len(method_labels[run["method"]]) for run in runs))
     print("Returns: mean +/- sample SD of trial averages; goal/hit rates pool all episodes.")
-    print(f"{'Method':<28} {'Trials':>6} {'Episodes':>9} "
+    print(f"{'Method':<{method_width}} {'Trials':>6} {'Episodes':>9} "
           f"{'Return mean +/- SD':>22} {'Goal (%)':>10} {'Obstacle (%)':>9}")
     for method in dict.fromkeys(run["method"] for run in runs):
         selected = [run for run in runs if run["method"] == method]
@@ -116,7 +117,7 @@ def print_online_summary(runs, method_labels):
         history = [row for run in selected for row in run["history"]]
         goal = 100 * np.mean([row["goal_reached"] for row in history])
         hit = 100 * np.mean([row["collision"] for row in history])
-        print(f"{method_labels[method]:<28} {len(selected):>6} {len(history):>9,} "
+        print(f"{method_labels[method]:<{method_width}} {len(selected):>6} {len(history):>9,} "
               f"{_format_mean_std(returns):>22} {goal:>10.1f} {hit:>9.1f}")
 
     training_records = [row["training"] for run in runs for row in run["history"]

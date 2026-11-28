@@ -1,4 +1,4 @@
-"""Run Algorithm 2 or its nominal/R-contamination baselines, then save the observations."""
+"""Run Algorithm 2 or its fixed-uncertainty baselines, then save the observations."""
 
 import pickle
 import sys
@@ -18,7 +18,7 @@ from utils import print_and_save_summary, print_online_summary
 METHOD_SETTINGS = {
     "proposed": (None, None, "Proposed"),
     "nominal": (0.0, 0.0, "Nominal"),
-    "R_contamination_0.1": (0.1, np.inf, "R-contamination (R=0.1)"),
+    "localized_R_C_contamination": (0.5, 1.5, "localized (R,C)-contamination (R=0.5, C=1.5)"),
     "R_contamination_0.5": (0.5, np.inf, "R-contamination (R=0.5)"),
 }
 
@@ -68,7 +68,7 @@ if __name__ == "__main__":
     seeds = (23, 67, 87, 101, 922, 1009, 2027, 3037, 4049, 5051,
              6067, 7079, 8089, 9091, 10093)
     first_trial = 1
-    methods = ("proposed", "nominal", "R_contamination_0.1", "R_contamination_0.5")
+    methods = tuple(METHOD_SETTINGS)
 
     checkpoint_path = Path(__file__).resolve().parent / "saved_results/q_transformer/checkpoint"
     q_initializer = None
