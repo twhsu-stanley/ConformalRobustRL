@@ -1,4 +1,4 @@
-"""Run matched online trials on a shared schedule of generated obstacle maps."""
+"""Run online trials with a shared map schedule and independent disturbances."""
 
 import pickle
 from pathlib import Path
@@ -29,26 +29,28 @@ def _sample_maps(mdp, n_maps, n_obstacles, map_seed):
     return maps
 
 
-def _trial_disturbances(mdp, make_noise_sampler, trial_seed, horizon, n_episodes, pilot_episodes):
-    """Collect pilot scores and sample one disturbance sequence in deployment-step order."""
-    action_seed, pilot_seed, deployment_seed = np.random.SeedSequence(trial_seed).spawn(3)
+def _seeded_noise_sampler(make_noise_sampler, seed):
+    """Give one sampler its own random stream and state."""
     sampler = make_noise_sampler()
-    pilot_scores = []
-    if pilot_episodes:
-        mdp.noise_sampler = sampler
-        pilot_env = mdp.clone(max_episode_steps=horizon, seed=int(pilot_seed.generate_state(1)[0]))
-        action_rng = np.random.default_rng(action_seed)
+    rng = np.random.default_rng(seed)
 
-        def random_policy(_state):
-            return int(action_rng.integers(pilot_env.action_space.n))
+    def sample(position, _env_rng):
+        return sampler(position, rng)
 
-        for _ in range(pilot_episodes):
-            pilot_scores.append(pilot_env.deploy_policy(random_policy)["score"])
-    # The same sampler retains the angular state reached during the 2D pilot.
-    rng = np.random.default_rng(deployment_seed)
-    position = mdp.coordinates(mdp.start_state)
-    disturbances = np.array([sampler(position, rng) for _ in range(n_episodes * horizon)])
-    return pilot_scores, disturbances
+    return sample
+
+
+def _collect_pilot_scores(mdp, make_noise_sampler, seed, horizon, pilot_episodes):
+    """Calibrate ACP using a sampler separate from deployment."""
+    action_seed, noise_seed = seed.spawn(2)
+    pilot_env = mdp.clone(nominal=True, max_episode_steps=horizon)
+    pilot_env.noise_sampler = _seeded_noise_sampler(make_noise_sampler, noise_seed)
+    action_rng = np.random.default_rng(action_seed)
+
+    def random_policy(_state):
+        return int(action_rng.integers(pilot_env.action_space.n))
+
+    return [pilot_env.deploy_policy(random_policy)["score"] for _ in range(pilot_episodes)]
 
 
 def load_map_experiment(output_dir):
@@ -92,7 +94,7 @@ def run_map_experiment(
     methods, method_settings, make_noise_sampler, disturbance_settings, controller_options,
     output_dir, verbose=True, plot_final_policy=None,
 ):
-    """Apply the same map order and per-trial noise sequence to every method."""
+    """Share the map order across methods and sample disturbances independently per run."""
     for name, value in (("n_episodes", n_episodes), ("episodes_per_map", episodes_per_map)):
         if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
             raise ValueError(f"{name} must be a positive integer.")
@@ -121,27 +123,23 @@ def run_map_experiment(
             warm_starts[prompt] = q_initializer(training_env, R, C)
         return warm_starts[prompt]
 
-    pilot_episodes = 0
-    if initial_scores is None and any(method_settings[method][1] is None for method in methods):
-        pilot_episodes = controller_options["pilot_episodes"]
     runs = []
     for trial, trial_seed in enumerate(seeds, first_trial):
-        pilot_scores, disturbances = _trial_disturbances(
-            mdp, make_noise_sampler, trial_seed, controller_options["horizon"], n_episodes,
-            pilot_episodes,
-        )
-        scores = pilot_scores if initial_scores is None and pilot_scores else initial_scores
+        method_seeds = np.random.SeedSequence(trial_seed).spawn(len(methods))
         for index, method in enumerate(methods):
             seed = trial_seed + 100000 * index
             if verbose:
                 print(f"\nTrial {trial} (seed={trial_seed}), method={labels[method]}", flush=True)
-            replay = iter(disturbances)
-
-            def replay_disturbance(_position, _rng, iterator=replay):
-                return next(iterator)
-
-            mdp.noise_sampler = replay_disturbance
+            pilot_seed, deployment_seed = method_seeds[index].spawn(2)
             fixed_R, fixed_C, _ = method_settings[method]
+            pilot_scores = []
+            if fixed_C is None and initial_scores is None:
+                pilot_scores = _collect_pilot_scores(
+                    mdp, make_noise_sampler, pilot_seed, controller_options["horizon"],
+                    controller_options["pilot_episodes"],
+                )
+            mdp.noise_sampler = _seeded_noise_sampler(make_noise_sampler, deployment_seed)
+            scores = pilot_scores or initial_scores
             options = dict(controller_options)
             options["calibration_scores"] = scores if fixed_C is None else None
             if q_initializer is not None:

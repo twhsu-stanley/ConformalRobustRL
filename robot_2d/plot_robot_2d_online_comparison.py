@@ -1,6 +1,7 @@
 """Plot saved 2D online results from the varying-map experiment."""
 
 import sys
+from math import isfinite
 from pathlib import Path
 
 import matplotlib
@@ -17,7 +18,7 @@ from utils import plot_acp_empirical_coverage, print_and_save_summary
 
 
 if __name__ == "__main__":
-    trajectory_map = 10
+    trajectory_map = 12
     output_dir = Path(__file__).resolve().parent / "saved_results/online/varying_maps"
     experiment = load_map_experiment(output_dir)
     runs, method_labels = experiment["runs"], experiment["method_labels"]
@@ -63,6 +64,10 @@ if __name__ == "__main__":
                 method_runs.append({**run, "mdp": mdp, "history": history})
         fig = plot_trajectories(method_runs, f"{label} (map {trajectory_map})")
         name = f"trajectories_{method}_map_{trajectory_map}"
+        fixed_R, fixed_C = method_runs[0]["fixed_R"], method_runs[0]["fixed_C"]
+        if method != "nominal" and fixed_R is not None and fixed_C is not None:
+            radius = f"_C{fixed_C:g}" if isfinite(fixed_C) else ""
+            name = f"trajectories_R_{fixed_R:g}{radius}_map{trajectory_map}"
         for extension in ("png", "pdf"):
             fig.savefig(output_dir / f"{name}.{extension}", dpi=180)
         plt.close(fig)

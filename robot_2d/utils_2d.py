@@ -16,8 +16,8 @@ def sample_deviation_2d(nominal_position, rng, *, radius, R_star, peak_angles, m
     peak_angles is a writable floating array initialized as 2*pi*arange(5)/5.
     After sampling, its entries advance in place by independent Gaussian
     increments with standard deviation pi/12, wrapped modulo 2*pi, even if
-    no slip occurs. Retain this array across pilot and deployment episodes;
-    use a fresh array for each trial and method. Position does not affect the law.
+    no slip occurs. Retain this array across the episodes of each sampler.
+    Position does not affect the law.
     """
     if np.shape(nominal_position) != (2,):
         raise ValueError("The 2-D disturbance requires a 2-D position.")
