@@ -253,7 +253,7 @@ def plot_R_acp(r_estimation_runs, acp_runs, *, xlim=None, ylim=None):
     import matplotlib.pyplot as plt
 
     set_plot_style()
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 2.7), constrained_layout=True)
     plot_R(r_estimation_runs, axis=axes[0])
     plot_acp_empirical_coverage(acp_runs, axis=axes[1])
     _set_plot_limits(axes, xlim=xlim, ylim=ylim)
