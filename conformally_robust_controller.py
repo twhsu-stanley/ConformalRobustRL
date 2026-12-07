@@ -10,7 +10,7 @@ class ConformallyRobustController:
     """Own independent nominal/deployment environments and persistent calibration.
 
     Algorithm 1 starts from zero unless a q_initializer is supplied. Fixed R and C
-    reuse the policy on the fixed nominal training MDP. The MDP supplies clone()
+    reuse the policy on its training map. The MDP supplies clone()
     and deploy_policy(). Only actual deployment transitions enter the mismatch
     estimate; pilot calibration does not. Episodes stop at a terminal condition,
     with horizon acting as a step limit. R uses the observed transition count tau_k.
@@ -23,6 +23,7 @@ class ConformallyRobustController:
     R_used and C_used are the actual Algorithm 1 inputs.
     episode_setup(controller, index) runs before each episode and returns metadata.
     Indices are zero-based online and negative for the initial pilot episodes.
+    A map-changing setup includes the current map_index in its metadata.
     q_initializer(mdp, R_used, C_used) optionally returns the initial Q-table;
     the predictor remains outside the agent and saved experiment results.
     max_training_episodes caps Algorithm 1; convergence_tol controls convergence.
@@ -72,6 +73,7 @@ class ConformallyRobustController:
         self.agent = None
         self.Q = None
         self.policy = None
+        self.policy_map_index = None
         self.q_learning_options = {
             "lr_init": lr_init,
             "step_start_decay_lr": step_start_decay_lr, "epsilon_init": epsilon_init,
@@ -120,11 +122,13 @@ class ConformallyRobustController:
         if self.fixed_C is None:
             self.initialize_calibration()
         settings = {} if self.episode_setup is None else self.episode_setup(self, len(self.history))
+        map_index = settings.get("map_index")
         R_used = self.R_hat if self.fixed_R is None else self.fixed_R
         C_used = self.acp.quantile() if self.fixed_C is None else self.fixed_C
         Tabular_Agent._validate_uncertainty(R_used, C_used)
         reused = (
             self.fixed_R is not None and self.fixed_C is not None and self.agent is not None
+            and self.policy_map_index == map_index
             and self.agent.diagnostics.get("converged", False)
         )
         if not reused:
@@ -139,6 +143,7 @@ class ConformallyRobustController:
                 convergence_tol=self.convergence_tol, check_every=self.training_check_every,
                 seed=training_seed, **self.q_learning_options,
             )
+            self.policy_map_index = map_index
         record = self.deployment_env.deploy_policy(self.policy)
         record.update({
             "episode": len(self.history) + 1, "R_used": R_used,
@@ -168,9 +173,10 @@ class ConformallyRobustController:
             record = self.run_episode()
             records.append(record)
             if verbose:
+                map_label = f"map={record['map_index']}, " if "map_index" in record else ""
                 print(
                     f"Episode {record['episode']}: "
-                    f"R={record['R_used']:.3f}, C={record['C_used']:.3f}, "
+                    f"{map_label}R={record['R_used']:.3f}, C={record['C_used']:.3f}, "
                     f"steps={record['episode_length']}, goal={record['goal_reached']}, "
                     f"Q-learning converged={record['training']['converged']}"
                     f"{' (policy reused)' if record['training_reused'] else ''}",

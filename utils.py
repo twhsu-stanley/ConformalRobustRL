@@ -89,7 +89,7 @@ def _acp_coverage_data(acp_runs):
     return episodes, cumulative_coverage, lower_bound, settings[0]
 
 
-def print_online_summary(runs, method_labels):
+def print_online_summary(runs, method_labels, *, maps=None, episodes_per_map=None):
     """Print setup, policy performance, training convergence, R accuracy, and ACP coverage."""
     mdp = runs[0]["mdp"]
     episode_counts = [len(run["history"]) for run in runs]
@@ -100,8 +100,13 @@ def print_online_summary(runs, method_labels):
     print(f"Grid: {mdp.grid_shape}; cell widths: {tuple(map(float, mdp.cell_widths))}")
     print(f"Start: {tuple(map(float, mdp.coordinates(mdp.start_state)))}; "
           f"goal: {tuple(map(float, mdp.coordinates(mdp.goal_state)))}")
-    print(f"Obstacles: {mdp.obstacle_mask.sum()}; gamma: {mdp.gamma:g}; "
-          f"transition limit: {runs[0]['horizon']}")
+    if maps is None:
+        obstacles = str(mdp.obstacle_mask.sum())
+    else:
+        counts = [len(obstacles) for obstacles in maps]
+        obstacles = f"{min(counts)}..{max(counts)}"
+        print(f"Shared schedule: {len(maps)} maps; switch interval: {episodes_per_map} episodes")
+    print(f"Obstacles: {obstacles}; gamma: {mdp.gamma:g}; transition limit: {runs[0]['horizon']}")
     if "map_seed" in runs[0]:
         print(f"Map seed: {runs[0]['map_seed']}")
     print(f"Deployment episodes/trial: {episodes}; saved runs: {len(runs)}")

@@ -90,7 +90,6 @@ def _wide_corridor(mdp, blocked, rng):
 def _sample_obstacles(mdp, rng, n_obstacles):
     """Protect a wide route and a separate narrow route, then sample obstacles."""
     dimension = len(mdp.grid_shape)
-    widths = mdp.cell_widths
     axis_order = rng.permutation(dimension)
     rail_axis = axis_order[0]
     start_rail, goal_rail = list(mdp.start_state), list(mdp.goal_state)
@@ -100,6 +99,11 @@ def _sample_obstacles(mdp, rng, n_obstacles):
     protected = _wide_corridor(mdp, blocked, rng)
     if protected is None:
         return None
+    return _fill_obstacles(mdp, rng, n_obstacles, narrow, protected)
+
+
+def _fill_obstacles(mdp, rng, n_obstacles, narrow, protected):
+    widths = mdp.cell_widths
     endpoint_distances = _cell_distances([mdp.start_state, mdp.goal_state], mdp.states, widths)
     protected |= endpoint_distances.min(axis=0) <= 2 * float(np.min(widths)) + 1e-12
     protected[[mdp.state_index(state) for state in narrow]] = True
@@ -129,6 +133,49 @@ def _sample_obstacles(mdp, rng, n_obstacles):
     remaining = np.setdiff1d(candidates, list(forced))
     rows = sorted(forced | set(map(int, rng.choice(remaining, count - len(forced), replace=False))))
     return [tuple(map(int, cell)) for cell in mdp.states[rows]]
+
+
+def _sample_detour_obstacles(mdp, rng, n_obstacles):
+    """Reserve a shortest route and a wider route that detours by two or four moves."""
+    shape = np.asarray(mdp.grid_shape)
+    start, goal = np.array([mdp.start_state, mdp.goal_state])
+    if np.any(start < 1) or np.any(goal < 1):
+        return None
+    if np.any(start >= shape - 1) or np.any(goal >= shape - 1):
+        return None
+    rails = []
+    for axis, size in enumerate(shape):
+        low, high = sorted((start[axis], goal[axis]))
+        for coordinate in (low - 2, low - 1, high + 1, high + 2):
+            if 1 <= coordinate < size - 1:
+                rails.append((axis, coordinate))
+    if not rails:
+        return None
+    axis, coordinate = rails[rng.integers(len(rails))]
+    start_rail, goal_rail = start.copy(), goal.copy()
+    start_rail[axis] = goal_rail[axis] = coordinate
+    dimension = len(shape)
+    narrow = _axis_path([start, goal], rng.permutation(dimension))
+    wide = _axis_path([start, start_rail, goal_rail, goal], rng.permutation(dimension))
+    offsets = np.array(list(product((-1, 0, 1), repeat=dimension)))
+    cells = np.asarray(wide)[:, None] + offsets[None]
+    weights = np.cumprod((1,) + mdp.grid_shape[:-1])
+    protected = np.zeros(mdp.n_state, dtype=bool)
+    protected[(cells * weights).sum(axis=-1).ravel()] = True
+    return _fill_obstacles(mdp, rng, n_obstacles, narrow, protected)
+
+
+def _has_clearance_detour(mdp, obstacles, rng):
+    """Check the finished map for a strictly longer path with a full free-cell buffer."""
+    dimension = len(mdp.grid_shape)
+    free = np.ones(mdp.grid_shape, dtype=bool)
+    free[tuple(np.asarray(obstacles).T)] = False
+    neighborhoods = np.lib.stride_tricks.sliding_window_view(free, (3,) * dimension)
+    clear = np.pad(neighborhoods.all(axis=tuple(range(dimension, 2 * dimension))), 1)
+    path = _grid_path(clear, [mdp.start_state], [mdp.goal_state], rng)
+    # The protected narrow route achieves the Manhattan lower bound.
+    shortest = np.abs(np.subtract(mdp.goal_state, mdp.start_state)).sum()
+    return path is not None and len(path) - 1 - shortest in (2, 4)
 
 
 def _all_free_states_connected(mdp, obstacles):
@@ -165,16 +212,21 @@ def _segment_obstacle_count(mdp, obstacles):
     return int(np.count_nonzero((enter <= leave + 1e-12) & ~parallel_miss))
 
 
-def training_maps(mdp, n_maps, *, n_obstacles, seed=7):
+def training_maps(
+    mdp, n_maps, *, n_obstacles, seed=7, fixed_endpoints=False, require_clearance_detour=False,
+):
     """Yield distinct seeded maps with a wide route and a separate narrow route.
 
-    The wide passage has two free cells across in 2-D or a 2-by-2 cross-section in
+    The default wide passage has two free cells across in 2-D or a 2-by-2 cross-section in
     3-D, including at turns. Endpoint buffers are separate from passage width.
     Additional routes are unrestricted, and map construction does not depend on C.
     Every nonterminal free cell can reach the start and goal without crossing an
     obstacle or using the terminal goal as an intermediate waypoint.
     The straight segment between the endpoint centers must hit at least two distinct obstacle cells.
     Requested obstacle counts are sampled within the capacity of the protected map.
+    With fixed_endpoints, use the supplied MDP's start and goal in every layout.
+    With require_clearance_detour, reserve a narrow Manhattan route and require the shortest
+    route with a free one-cell buffer to be two or four moves longer in the finished map.
     """
     if not isinstance(n_maps, (int, np.integer)) or n_maps < 1:
         raise ValueError("n_maps must be a positive integer.")
@@ -186,12 +238,14 @@ def training_maps(mdp, n_maps, *, n_obstacles, seed=7):
     low, high = map(int, counts)
     if not 0 <= low <= high <= mdp.n_state - 2:
         raise ValueError("n_obstacles must be ordered nonnegative counts that fit in the grid.")
+    sample_obstacles = _sample_detour_obstacles if require_clearance_detour else _sample_obstacles
     rng, seen = np.random.default_rng(seed), set()
     for _ in range(n_maps):
         nominal_mdp = mdp.clone(nominal=True)
         for _ in range(1000):
-            nominal_mdp.start_state, nominal_mdp.goal_state = randomize_start_goal(mdp, rng)
-            obstacles = _sample_obstacles(nominal_mdp, rng, (low, high))
+            if not fixed_endpoints:
+                nominal_mdp.start_state, nominal_mdp.goal_state = randomize_start_goal(mdp, rng)
+            obstacles = sample_obstacles(nominal_mdp, rng, (low, high))
             if obstacles is None:
                 continue
             key = nominal_mdp.goal_state, tuple(obstacles)
@@ -199,15 +253,18 @@ def training_maps(mdp, n_maps, *, n_obstacles, seed=7):
                 continue
             if key in seen or not _all_free_states_connected(nominal_mdp, obstacles):
                 continue
+            if require_clearance_detour and not _has_clearance_detour(nominal_mdp, obstacles, rng):
+                continue
             nominal_mdp.set_obstacles(obstacles)
             nominal_mdp.reset()
             seen.add(key)
             yield nominal_mdp
             break
         else:
+            detour = "a two- or four-move clearance detour, " if require_clearance_detour else ""
             raise ValueError(
                 "Could not construct a distinct map with the requested obstacle count, "
-                "wide-corridor cross-section, narrow bottleneck, connected free space, "
+                f"wide-corridor cross-section, narrow bottleneck, {detour}connected free space, "
                 "and two obstacles on the straight start-goal segment. Adjust the "
                 "obstacle count or increase the grid size."
             )

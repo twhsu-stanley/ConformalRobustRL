@@ -142,7 +142,7 @@ def plot_trajectories(runs, method_label):
         for episode, row in enumerate(run["history"], 1):
             trajectory = np.asarray(row["positions"])
             axis.plot(trajectory[:, 0], trajectory[:, 1], color=cmap(norm(episode)),
-                      linewidth=0.5, alpha=0.1)
+                      linewidth=0.5, alpha=0.5)
     axis.set_title(
         f"{method_label}\n{len(runs)} trials $\\times$ {episode_count} episodes/trial"
         f" = {trajectory_count:,} total episodes", pad=12,
